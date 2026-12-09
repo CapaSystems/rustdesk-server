@@ -22,6 +22,10 @@ pub const IP_CHANGE_DUR: u64 = 180;
 pub const IP_CHANGE_DUR_X2: u64 = IP_CHANGE_DUR * 2;
 pub const DAY_SECONDS: u64 = 3600 * 24;
 pub const IP_BLOCK_DUR: u64 = 60;
+// Per public IP: registrations per IP_BLOCK_DUR, and distinct ids. Upstream has 30 and 300, too low for an office
+// behind one NAT when WebSocket clients register on every reconnect.
+pub const IP_BLOCK_MAX_REG: u32 = 300;
+pub const IP_BLOCK_MAX_IDS: usize = 10_000;
 // Same bound as the Pro server: a longer id is not a normal RustDesk id or hostname,
 // and every peer entry and punch-request record keeps its own copy.
 pub const MAX_PEER_ID_LEN: usize = 253;

@@ -1007,7 +1007,7 @@ impl RendezvousServer {
             let counter = &mut old.0;
             if counter.1.elapsed().as_secs() > IP_BLOCK_DUR {
                 counter.0 = 0;
-            } else if counter.0 > 30 {
+            } else if counter.0 > IP_BLOCK_MAX_REG {
                 return false;
             }
             counter.0 += 1;
@@ -1017,7 +1017,7 @@ impl RendezvousServer {
             let is_new = counter.0.get(id).is_none();
             if counter.1.elapsed().as_secs() > DAY_SECONDS {
                 counter.0.clear();
-            } else if counter.0.len() > 300 {
+            } else if counter.0.len() > IP_BLOCK_MAX_IDS {
                 return !is_new;
             }
             if is_new {
