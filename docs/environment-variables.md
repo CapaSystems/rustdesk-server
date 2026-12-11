@@ -50,6 +50,8 @@ in the inherited process environment.
 | `MAX_DATABASE_CONNECTIONS` 🅴 | *(none)* | `1` | Size of the SQLite connection pool. |
 | `MAX_PUNCH_REQUESTS` 🅴 | *(none)* | `100000` | Number of punch-request records kept in memory for the `punch-requests` [console](#runtime-console) command; the oldest is dropped when full. `0` disables recording. |
 | `MAX_MESSAGE_KB` 🅴 | *(none)* | `64` | Largest message, in KiB, that `hbbs` accepts on its TCP and WebSocket listeners; a connection that sends a bigger one is dropped. Capped at `65536`. The default fits an online-status query for about 5000 standard 9–10 digit IDs, fewer with long custom IDs; a client whose query is too big shows no online status. |
+| `TENANCY_URL` 🅴 | *(none)* | *(empty)* | Base URL of a [tenancy hook](tenancy-hook.md) service. When set, it replaces `KEY` validation and signing, and every online-status query is answered offline. |
+| `TENANCY_TOKEN` 🅴 | *(none)* | *(empty)* | Bearer token sent to the tenancy hook. Required when `TENANCY_URL` is set; `hbbs` refuses to start without it. |
 
 🅴 = set through the inherited process environment.
 
@@ -65,6 +67,8 @@ in the inherited process environment.
 | `KEY` | `-k`, `--key` | *(empty)* | The empty default intentionally disables relay key validation, avoiding key-pair setup and mismatch failures. To enable relay key validation, use the same non-empty key as `hbbs`; `-` / `_` have the same behavior and load or generate a key pair. An empty key allows clients without a matching key to use the relay, so choose this tradeoff deliberately on an exposed server. |
 | `BIND` | `-b`, `--bind` | all interfaces | **Available since 1.1.17.** Local IPv4 or IPv6 address on which the relay TCP and WebSocket listeners bind. Supported by `.env` and the inherited environment; `hbbr` does not support `--config`. |
 | `PORT` | `-p`, `--port` | `21117` | Relay listening port. `hbbr` also binds `PORT+2` for WebSocket relay. **Note:** when set via the `PORT` env var (not `-p`), `hbbr` listens on `PORT + 1`, so a shared `PORT=21116` makes `hbbs`=21116 and `hbbr`=21117. |
+| `TENANCY_URL` 🅴 | *(none)* | *(empty)* | Base URL of a [tenancy hook](tenancy-hook.md) service. When set, it replaces `KEY` validation, and the two legs of a relay pair only when they present the same key. |
+| `TENANCY_TOKEN` 🅴 | *(none)* | *(empty)* | Bearer token sent to the tenancy hook. Required when `TENANCY_URL` is set; `hbbr` refuses to start without it. |
 
 ### Relay bandwidth / QoS
 

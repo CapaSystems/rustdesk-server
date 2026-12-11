@@ -183,6 +183,7 @@ impl RendezvousServer {
         key: &str,
         rmem: usize,
     ) -> ResultType<()> {
+        crate::tenancy::init()?;
         let (key, sk) = Self::get_server_sk(key)?;
         let nat_port = port - 1;
         let ws_port = port + 2;
@@ -608,6 +609,10 @@ impl RendezvousServer {
                         );
                         return false;
                     }
+                    if let Some(failure) = crate::tenancy::connect_failure(&rf.licence_key, &rf.id).await {
+                        log::warn!("Relay request from {} for peer {} refused: {:?}", addr, rf.id, failure);
+                        return false;
+                    }
                     // there maybe several attempt, so sink can be none
                     if let Some(sink) = sink.take() {
                         self.tcp_punch.lock().await.insert(try_into_v4(addr), sink);
@@ -633,7 +638,9 @@ impl RendezvousServer {
                     rr.socket_addr = Default::default();
                     let id = rr.id();
                     if !id.is_empty() {
-                        let pk = self.get_pk(&rr.version, id.to_owned()).await;
+                        let Some(pk) = self.get_pk(&rr.version, id.to_owned()).await else {
+                            return false;
+                        };
                         rr.set_pk(pk);
                     }
                     let mut msg_out = RendezvousMessage::new();
@@ -741,10 +748,13 @@ impl RendezvousServer {
             &addr_a,
             &addr
         );
+        let Some(pk) = self.get_pk(&phs.version, phs.id).await else {
+            return Ok(());
+        };
         let mut msg_out = RendezvousMessage::new();
         let mut p = PunchHoleResponse {
             socket_addr: AddrMangle::encode(addr).into(),
-            pk: self.get_pk(&phs.version, phs.id).await,
+            pk,
             relay_server: phs.relay_server.clone(),
             ..Default::default()
         };
@@ -775,10 +785,13 @@ impl RendezvousServer {
             &addr_a,
             &addr
         );
+        let Some(pk) = self.get_pk(&la.version, la.id).await else {
+            return Ok(());
+        };
         let mut msg_out = RendezvousMessage::new();
         let mut p = PunchHoleResponse {
             socket_addr: la.local_addr.clone(),
-            pk: self.get_pk(&la.version, la.id).await,
+            pk,
             relay_server: la.relay_server,
             ..Default::default()
         };
@@ -801,7 +814,16 @@ impl RendezvousServer {
         ws: bool,
     ) -> ResultType<(RendezvousMessage, Option<SocketAddr>)> {
         let mut ph = ph;
-        if !key.is_empty() && ph.licence_key != key {
+        if let Some(failure) = crate::tenancy::connect_failure(&ph.licence_key, &ph.id).await {
+            log::warn!("Punch hole request from {} for peer {} refused: {:?}", addr, ph.id, failure);
+            let mut msg_out = RendezvousMessage::new();
+            msg_out.set_punch_hole_response(PunchHoleResponse {
+                failure: failure.into(),
+                ..Default::default()
+            });
+            return Ok((msg_out, None));
+        }
+        if !crate::tenancy::enabled() && !key.is_empty() && ph.licence_key != key {
             log::warn!("Authentication failed from {} for peer {} - invalid key", addr, ph.id);
             let mut msg_out = RendezvousMessage::new();
             msg_out.set_punch_hole_response(PunchHoleResponse {
@@ -908,6 +930,8 @@ impl RendezvousServer {
 
     async fn online_response(&self, peers: Vec<String>) -> RendezvousMessage {
         let mut states = BytesMut::zeroed((peers.len() + 7) / 8);
+        // The request carries no key, so with the tenancy hook every peer is reported offline.
+        let peers = if crate::tenancy::enabled() { Vec::new() } else { peers };
         for (i, peer_id) in peers.iter().enumerate() {
             if let Some(peer) = self.pm.get_in_memory(peer_id).await {
                 let elapsed = peer.read().await.last_reg_time.elapsed().as_millis() as i64;
@@ -1341,9 +1365,22 @@ impl RendezvousServer {
         Ok(())
     }
 
+    /// The peer's id and key, signed for the client connecting to it. `None` means don't answer:
+    /// with the tenancy hook, a client without the signature would carry on unencrypted.
     #[inline]
-    async fn get_pk(&mut self, version: &str, id: String) -> Bytes {
-        if version.is_empty() || self.inner.sk.is_none() {
+    async fn get_pk(&mut self, version: &str, id: String) -> Option<Bytes> {
+        if crate::tenancy::enabled() {
+            let pk = self.pm.get(&id).await?.read().await.pk.clone();
+            let message = hbb_common::message_proto::IdPk {
+                id: id.clone(),
+                pk,
+                ..Default::default()
+            }
+            .write_to_bytes()
+            .ok()?;
+            return crate::tenancy::sign(&id, &message).await.map(Bytes::from);
+        }
+        Some(if version.is_empty() || self.inner.sk.is_none() {
             Bytes::new()
         } else {
             match self.pm.get(&id).await {
@@ -1363,7 +1400,7 @@ impl RendezvousServer {
                 }
                 _ => Bytes::new(),
             }
-        }
+        })
     }
 
     #[inline]

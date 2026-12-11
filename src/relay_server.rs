@@ -61,6 +61,7 @@ pub async fn start_with_bind(
     port: &str,
     key: &str,
 ) -> ResultType<()> {
+    crate::tenancy::init()?;
     let key = get_server_sk(key)?;
     if let Ok(mut file) = std::fs::File::open(BLACKLIST_FILE) {
         let mut contents = String::new();
@@ -490,13 +491,26 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
     if let Ok(Some(Ok(bytes))) = timeout(30_000, stream.recv()).await {
         if let Ok(msg_in) = RendezvousMessage::parse_from_bytes(&bytes) {
             if let Some(rendezvous_message::Union::RequestRelay(rf)) = msg_in.union {
-                if !key.is_empty() && rf.licence_key != key {
+                if crate::tenancy::enabled() {
+                    if crate::tenancy::authorize(&rf.licence_key, None).await
+                        != crate::tenancy::Access::Allow
+                    {
+                        log::warn!("Relay authentication failed from {} - key refused", addr);
+                        return;
+                    }
+                } else if !key.is_empty() && rf.licence_key != key {
                     log::warn!("Relay authentication failed from {} - invalid key", addr);
                     return;
                 }
+                // With the tenancy hook, the two legs only find each other when they present the same key.
+                let pair_id = if crate::tenancy::enabled() {
+                    format!("{}\n{}", rf.licence_key, rf.uuid)
+                } else {
+                    rf.uuid.clone()
+                };
                 if !rf.uuid.is_empty() {
                     let mut peers = PEERS.lock().await;
-                    if let Some((_, mut peer)) = peers.remove(&rf.uuid) {
+                    if let Some((_, mut peer)) = peers.remove(&pair_id) {
                         drop(peers);
                         log::info!("Relayrequest {} from {} got paired", rf.uuid, addr);
                         let id = format!("{}:{}", addr.ip(), addr.port());
@@ -520,10 +534,10 @@ async fn make_pair_(stream: impl StreamTrait, addr: SocketAddr, key: &str, limit
                     } else {
                         log::info!("New relay request {} from {}", rf.uuid, addr);
                         let generation = Arc::new(());
-                        peers.insert(rf.uuid.clone(), (generation.clone(), Box::new(stream)));
+                        peers.insert(pair_id.clone(), (generation.clone(), Box::new(stream)));
                         drop(peers);
                         sleep(30.).await;
-                        expire_waiter(&mut *PEERS.lock().await, &rf.uuid, &generation);
+                        expire_waiter(&mut *PEERS.lock().await, &pair_id, &generation);
                     }
                 }
             }
